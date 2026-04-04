@@ -1,0 +1,91 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;900&family=Inter:wght@400;700;900&display=swap');
+
+:root {
+  -webkit-tap-highlight-color: transparent;
+  /* 极致爆发力的 iOS 物理缓动曲线 */
+  --ios-easing: cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+* {
+  box-sizing: border-box;
+  outline: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  font-family: 'Outfit', 'Inter', -apple-system, sans-serif;
+  background: #f8fafc;
+  overflow: hidden;
+  transition: background-color 0.1s var(--ios-easing);
+  -webkit-font-smoothing: antialiased;
+}
+
+html.dark body {
+  background-color: #020617;
+}
+
+#app {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+/* Glassmorphism Utilities */
+.glass {
+  background: rgba(255, 255, 255, 0.7) !important;
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.dark .glass {
+  background: rgba(15, 23, 42, 0.7) !important;
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.ios-card {
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px -1px rgba(0, 0, 0, 0.01);
+  transition: all 0.1s var(--ios-easing);
+  will-change: transform, opacity;
+}
+
+.ios-card:active {
+  transform: scale(0.96);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+}
+
+/* 滚动浮现基础类 */
+.reveal-init {
+  opacity: 0;
+  transform: translateY(40px) scale(0.95);
+  transition: all 0.6s var(--ios-easing);
+}
+
+.reveal-active {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* 隐藏所有原生的滚动条以提升移动端感官 */
+.hide-scrollbar::-webkit-scrollbar { display: none; }
+.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* TinyMCE 深色模式基础适配适配层 */
+.dark .tox-tinymce { border-color: #1e293b !important; }
+.dark .tox .tox-edit-area__iframe { background-color: #0f172a !important; }
+.dark .tox .tox-toolbar, 
+.dark .tox .tox-toolbar__primary, 
+.dark .tox .tox-toolbar__overflow {
+  background-color: #1e293b !important;
+  border-bottom: 1px solid #334155 !important;
+}
+.dark .tox .tox-tbtn { color: #e2e8f0 !important; }
+.dark .tox .tox-tbtn:hover { background-color: #334155 !important; }
+.dark .tox .tox-tbtn--enabled, .dark .tox .tox-tbtn--enabled:hover {
+  background-color: #475569 !important;
+}
