@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/outline'
+import { formatLocalDate } from '../../utils/date'
 
 const props = defineProps<{
-  history: string[] // YYYY-MM-DD
+  history: string[]
 }>()
 
 const today = new Date()
@@ -13,136 +14,256 @@ const currentMonth = ref(today.getMonth())
 const monthNames = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
 const dayNames = ['日', '一', '二', '三', '四', '五', '六']
 
-const daysInMonth = computed(() => {
-  return new Date(currentYear.value, currentMonth.value + 1, 0).getDate()
-})
+const daysInMonth = computed(() => new Date(currentYear.value, currentMonth.value + 1, 0).getDate())
+const firstDayOfMonth = computed(() => new Date(currentYear.value, currentMonth.value, 1).getDay())
 
-const firstDayOfMonth = computed(() => {
-  return new Date(currentYear.value, currentMonth.value, 1).getDay()
-})
+const uniqueHistory = computed(() => [...new Set(props.history)])
 
 const calendarDays = computed(() => {
-  const days = []
-  // 填充月初空白
+  const days: Array<{ day: number | null; fullDate: string | null; isToday?: boolean; isChecked?: boolean }> = []
+
   for (let i = 0; i < firstDayOfMonth.value; i++) {
     days.push({ day: null, fullDate: null })
   }
-  // 填充日期
-  for (let i = 1; i <= daysInMonth.value; i++) {
-    const d = new Date(currentYear.value, currentMonth.value, i)
-    // 采用本地日期字符串
-    const dateStr = `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`
+
+  for (let day = 1; day <= daysInMonth.value; day++) {
+    const date = new Date(currentYear.value, currentMonth.value, day)
+    const dateStr = formatLocalDate(date)
+
     days.push({
-      day: i,
+      day,
       fullDate: dateStr,
-      isToday: dateStr === `${today.getFullYear()}-${(today.getMonth() + 1).toString().padStart(2, '0')}-${today.getDate().toString().padStart(2, '0')}`,
-      isChecked: props.history.includes(dateStr)
+      isToday: dateStr === formatLocalDate(today),
+      isChecked: uniqueHistory.value.includes(dateStr),
     })
   }
+
   return days
 })
 
 const nextMonth = () => {
   if (currentMonth.value === 11) {
     currentMonth.value = 0
-    currentYear.value++
+    currentYear.value += 1
   } else {
-    currentMonth.value++
+    currentMonth.value += 1
   }
 }
 
 const prevMonth = () => {
   if (currentMonth.value === 0) {
     currentMonth.value = 11
-    currentYear.value--
+    currentYear.value -= 1
   } else {
-    currentMonth.value--
+    currentMonth.value -= 1
   }
 }
 
-// 统计逻辑
-const totalDays = computed(() => new Set(props.history).size)
+const totalDays = computed(() => uniqueHistory.value.length)
+const totalEntries = computed(() => props.history.length)
+
 const longestStreak = computed(() => {
-  if (props.history.length === 0) return 0
-  const sortedDates = [...new Set(props.history)].sort()
-  let maxStreak = 0
+  if (uniqueHistory.value.length === 0) return 0
+
+  const sortedDates = [...uniqueHistory.value].sort()
+  let maxStreak = 1
   let currentStreak = 1
-  
+
   for (let i = 1; i < sortedDates.length; i++) {
-    const d1 = new Date(sortedDates[i-1])
-    const d2 = new Date(sortedDates[i])
-    const diff = Math.floor((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24))
-    
+    const prev = new Date(sortedDates[i - 1])
+    const current = new Date(sortedDates[i])
+    const diff = Math.floor((current.getTime() - prev.getTime()) / (1000 * 3600 * 24))
+
     if (diff === 1) {
-      currentStreak++
+      currentStreak += 1
     } else {
       maxStreak = Math.max(maxStreak, currentStreak)
       currentStreak = 1
     }
   }
+
   return Math.max(maxStreak, currentStreak)
 })
 </script>
 
 <template>
-  <div class="bg-white dark:bg-slate-800 rounded-[2rem] p-6 border border-slate-100 dark:border-slate-700 shadow-sm transition-colors duration-300">
-    <!-- 日历头部控制 -->
-    <div class="flex items-center justify-between mb-6">
-      <h3 class="text-sm font-black text-slate-800 dark:text-white uppercase tracking-widest">
-        {{ currentYear }}年 {{ monthNames[currentMonth] }}
-      </h3>
-      <div class="flex space-x-1">
-        <button @click="prevMonth" class="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full text-slate-400">
+  <div class="checkin-calendar-card">
+    <div class="calendar-header">
+      <div>
+        <div class="calendar-header__eyebrow">打卡日历</div>
+        <h3 class="calendar-header__title">{{ currentYear }} 年 {{ monthNames[currentMonth] }}</h3>
+      </div>
+      <div class="calendar-header__actions">
+        <button @click="prevMonth" class="calendar-nav-button">
           <ChevronLeftIcon class="w-4 h-4" />
         </button>
-        <button @click="nextMonth" class="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full text-slate-400">
+        <button @click="nextMonth" class="calendar-nav-button">
           <ChevronRightIcon class="w-4 h-4" />
         </button>
       </div>
     </div>
 
-    <!-- 星期表头 -->
-    <div class="grid grid-cols-7 gap-1 mb-2 text-center text-[10px] font-bold text-slate-300 dark:text-slate-600 uppercase">
+    <div class="calendar-weekdays">
       <div v-for="day in dayNames" :key="day">{{ day }}</div>
     </div>
 
-    <!-- 日期网格 -->
-    <div class="grid grid-cols-7 gap-2 text-center">
-      <div 
-        v-for="(item, index) in calendarDays" 
+    <div class="calendar-grid">
+      <div
+        v-for="(item, index) in calendarDays"
         :key="index"
-        class="aspect-square flex items-center justify-center text-xs relative"
+        class="calendar-grid__cell"
       >
-        <div v-if="item.day" 
+        <div
+          v-if="item.day"
           :class="[
-            'w-full h-full flex items-center justify-center rounded-xl transition-all duration-300',
-            item.isChecked 
-              ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/20 font-bold' 
-              : item.isToday 
-                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 font-black' 
-                : 'text-slate-600 dark:text-slate-400'
+            'calendar-day',
+            item.isChecked ? 'calendar-day--checked' : '',
+            item.isToday && !item.isChecked ? 'calendar-day--today' : ''
           ]"
         >
           {{ item.day }}
-          <!-- 打卡状态点 (可选) -->
         </div>
       </div>
     </div>
 
-    <!-- 底部统计 -->
-    <div class="mt-8 pt-6 border-t border-slate-50 dark:border-slate-700/50 grid grid-cols-3 gap-2 text-center">
+    <div class="calendar-summary">
       <div>
-        <div class="text-xl font-black text-slate-800 dark:text-white">{{ totalDays }}</div>
-        <div class="text-[8px] text-slate-400 dark:text-slate-500 uppercase tracking-[0.1em] font-bold mt-1">打卡天数</div>
+        <div class="calendar-summary__value">{{ totalDays }}</div>
+        <div class="calendar-summary__label">打卡天数</div>
       </div>
       <div>
-        <div class="text-xl font-black text-blue-600 dark:text-blue-400">{{ longestStreak }}</div>
-        <div class="text-[8px] text-slate-400 dark:text-slate-500 uppercase tracking-[0.1em] font-bold mt-1">最长连胜</div>
+        <div class="calendar-summary__value calendar-summary__value--accent">{{ longestStreak }}</div>
+        <div class="calendar-summary__label">最长连续</div>
       </div>
       <div>
-        <div class="text-xl font-black text-slate-800 dark:text-white">{{ history.length }}</div>
-        <div class="text-[8px] text-slate-400 dark:text-slate-500 uppercase tracking-[0.1em] font-bold mt-1">累计次数</div>
+        <div class="calendar-summary__value">{{ totalEntries }}</div>
+        <div class="calendar-summary__label">累计次数</div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.checkin-calendar-card {
+  border-radius: 2rem;
+  padding: 1.2rem;
+  background: rgba(255, 250, 235, 0.92);
+  border: 1px solid rgba(245, 158, 11, 0.12);
+  box-shadow: 0 18px 34px rgba(186, 146, 70, 0.1);
+}
+
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.calendar-header__eyebrow {
+  font-size: 0.65rem;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #d97706;
+}
+
+.calendar-header__title {
+  margin: 0.25rem 0 0;
+  font-size: 1.1rem;
+  font-weight: 900;
+  color: #3d3121;
+}
+
+.calendar-header__actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.calendar-nav-button {
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: #a16207;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #c29a56;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.calendar-grid__cell {
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.calendar-day {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #6b7280;
+  transition: all 0.25s ease;
+}
+
+.calendar-day--today {
+  background: rgba(254, 243, 199, 0.82);
+  color: #b45309;
+}
+
+.calendar-day--checked {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #fffef8;
+  box-shadow: 0 12px 20px rgba(217, 119, 6, 0.22);
+}
+
+.calendar-summary {
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(245, 158, 11, 0.12);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.calendar-summary__value {
+  font-size: 1.2rem;
+  font-weight: 900;
+  color: #3d3121;
+}
+
+.calendar-summary__value--accent {
+  color: #d97706;
+}
+
+.calendar-summary__label {
+  margin-top: 0.25rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #b0894a;
+}
+</style>

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useStorage } from '@vueuse/core'
 import { type Memo } from '../types'
 import { useStatsStore } from './stats'
+import { getTodayLocalDate } from '../utils/date'
 
 export const useMemoStore = defineStore('memo', () => {
   const statsStore = useStatsStore()
@@ -53,13 +54,17 @@ export const useMemoStore = defineStore('memo', () => {
   const checkIn = (id: string) => {
     const memo = memos.value.find(m => m.id === id)
     if (memo && memo.isTask) {
-      const todayStr = new Date().toISOString().split('T')[0]
+      const todayStr = getTodayLocalDate()
+      if (memo.checkInHistory.includes(todayStr)) {
+        return 'already'
+      }
+
       memo.checkInHistory.push(todayStr)
       memo.updatedAt = Date.now()
       statsStore.recordEdit()
-      return true
+      return 'added'
     }
-    return false
+    return 'invalid'
   }
 
   const deleteMemo = (id: string) => {

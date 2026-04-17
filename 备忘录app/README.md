@@ -1,5 +1,54 @@
-# Vue 3 + TypeScript + Vite
+# Memo Discipline App
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+一个面向移动端体验的本地优先备忘录应用，支持富文本记录、提醒、自律打卡、数据统计、文件夹归档、PIN 访问保护和本地备份恢复。
 
-Learn more about the recommended Project Setup and IDE Support in the [Vue Docs TypeScript Guide](https://vuejs.org/guide/typescript/overview.html#project-setup).
+## 技术栈
+
+- Vue 3
+- TypeScript
+- Vite
+- Pinia
+- Vue Router
+- Tailwind CSS 4
+- TinyMCE
+- VueUse
+
+## 核心功能
+
+- 富文本备忘录编辑与自动保存
+- 标签筛选、搜索、最近记录
+- 文件夹归档与未分类管理
+- 任务打卡模式与进度追踪
+- 提醒通知与到期浮层提示
+- 本地 PIN 锁定指定备忘录
+- 活跃热力图与周/月/年复盘报表
+- JSON 备份导入导出
+- PWA manifest + Service Worker 基础离线能力
+
+## 项目亮点
+
+- 本地优先：核心数据通过浏览器本地存储持久化，无需后端即可运行
+- 移动端体验：围绕手机尺寸、转场、卡片层次和快捷操作设计
+- 任务化扩展：在普通备忘录之外加入了自律打卡和统计反馈
+- 可展示性强：适合作为前端实习作品集项目继续打磨
+
+## 本地运行
+
+```bash
+npm install
+npm run dev
+```
+
+## 打包
+
+```bash
+npm run build
+```
+
+## 后续可继续增强
+
+- 真正的内容加密而不是仅本地 PIN 校验
+- 更完整的离线缓存策略和安装提示
+- 单元测试与 E2E 测试
+- 云同步或账号体系
+- 编辑器内容清洗与更多导出格式

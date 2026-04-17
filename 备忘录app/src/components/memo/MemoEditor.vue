@@ -1,19 +1,30 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount, watch, computed } from 'vue'
-import { 
-  ChevronLeftIcon, TrashIcon, TagIcon, 
-  PlusIcon, XMarkIcon, BellIcon, FlagIcon, ClockIcon,
-  LockOpenIcon as LockOpenIconOutline
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  BellIcon,
+  ChevronLeftIcon,
+  ClockIcon,
+  FlagIcon,
+  LockOpenIcon as LockOpenIconOutline,
+  PlusIcon,
+  TagIcon,
+  TrashIcon,
+  XMarkIcon,
 } from '@heroicons/vue/24/outline'
-import { 
-  BellIcon as BellIconSolid, CheckCircleIcon, CalendarIcon,
-  LockClosedIcon as LockClosedIconSolid 
+import {
+  BellIcon as BellIconSolid,
+  CalendarIcon,
+  CheckCircleIcon,
+  LockClosedIcon as LockClosedIconSolid,
 } from '@heroicons/vue/24/solid'
-import { watchDebounced, useStorage } from '@vueuse/core'
-import { useMemoStore } from '../../store/memo'
-import { useTagStore } from '../../store/tag'
-import { useSecurityStore } from '../../store/security'
+import { useStorage, watchDebounced } from '@vueuse/core'
 import Editor from '@tinymce/tinymce-vue'
+import { useFolderStore } from '../../store/folder'
+import { useMemoStore } from '../../store/memo'
+import { useSecurityStore } from '../../store/security'
+import { useTagStore } from '../../store/tag'
+import { getTodayLocalDate } from '../../utils/date'
 import CheckInCalendar from '../common/CheckInCalendar.vue'
 
 const props = defineProps<{
@@ -24,7 +35,9 @@ const emit = defineEmits<{
   (e: 'back'): void
 }>()
 
+const router = useRouter()
 const memoStore = useMemoStore()
+const folderStore = useFolderStore()
 const tagStore = useTagStore()
 const securityStore = useSecurityStore()
 const isDark = useStorage('memo-app-dark-mode', false)
@@ -39,21 +52,43 @@ const newTagName = ref('')
 const reminderTime = ref<number | null>(null)
 const reminderTriggered = ref(false)
 const showReminderPicker = ref(false)
-
-// 打卡任务系统相关状态
 const isTask = ref(false)
 const targetDays = ref(30)
+const targetDaysInput = ref('30')
 const checkInHistory = ref<string[]>([])
-const showCalendar = ref(false)
+const showDetailsEditor = ref(false)
 const isLocked = ref(false)
-
-// 闹钟输入
 const reminderInput = ref('')
+const checkInFeedback = ref('')
+const checkInFeedbackTone = ref<'success' | 'info'>('success')
 
-// 为了确保 TinyMCE 重新加载皮肤和样式，给它加一个 key
-const editorKey = computed(() => `editor-${isDark.value ? 'dark' : 'light'}-${isTask.value ? 'task' : 'memo'}`)
+let feedbackTimer: number | null = null
 
-// 初始化
+const editorKey = computed(
+  () => `editor-${isDark.value ? 'dark' : 'light'}-${isTask.value ? 'task' : 'memo'}`
+)
+
+const folderSelectValue = computed({
+  get: () => folderId.value ?? '',
+  set: (value: string) => {
+    folderId.value = value || null
+  },
+})
+
+const safeTargetDays = computed(() => Math.max(1, Number(targetDays.value) || 1))
+const totalCheckInDays = computed(() => new Set(checkInHistory.value).size)
+const remainingDays = computed(() => Math.max(0, safeTargetDays.value - totalCheckInDays.value))
+const progressPercent = computed(() =>
+  Math.min((totalCheckInDays.value / safeTargetDays.value) * 100, 100)
+)
+const startDate = computed(() => {
+  if (checkInHistory.value.length === 0) return '还未开始'
+  const sorted = [...checkInHistory.value].sort()
+  return sorted[0]
+})
+const hasCheckedInToday = computed(() => checkInHistory.value.includes(getTodayLocalDate()))
+const hasFolders = computed(() => folderStore.folders.length > 0)
+
 if (currentId.value) {
   const existingMemo = memoStore.getMemoById(currentId.value)
   if (existingMemo) {
@@ -65,40 +100,48 @@ if (currentId.value) {
     reminderTriggered.value = existingMemo.reminderTriggered || false
     isTask.value = existingMemo.isTask || false
     targetDays.value = existingMemo.targetDays || 30
+    targetDaysInput.value = String(existingMemo.targetDays || 30)
     checkInHistory.value = [...(existingMemo.checkInHistory || [])]
     isLocked.value = existingMemo.isLocked || false
+
     if (reminderTime.value) {
-      const d = new Date(reminderTime.value)
-      d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
-      reminderInput.value = d.toISOString().slice(0, 16)
+      const date = new Date(reminderTime.value)
+      date.setMinutes(date.getMinutes() - date.getTimezoneOffset())
+      reminderInput.value = date.toISOString().slice(0, 16)
     }
   }
 }
 
+const sanitizeTargetDays = (value: string) => {
+  const parsed = Number.parseInt(value, 10)
+  if (Number.isNaN(parsed)) return 1
+  return Math.min(999, Math.max(1, parsed))
+}
+
 const saveMemo = () => {
-  const t = title.value.trim()
-  const c = content.value.trim()
-  const pureText = c.replace(/<[^>]*>?/gm, '').trim()
-  
-  if (!t && !pureText && !isTask.value) {
+  const trimmedTitle = title.value.trim()
+  const trimmedContent = content.value.trim()
+  const pureText = trimmedContent.replace(/<[^>]*>?/gm, '').trim()
+
+  if (!trimmedTitle && !pureText && !isTask.value) {
     if (currentId.value) {
       memoStore.deleteMemo(currentId.value)
       currentId.value = null
     }
     return
   }
-  
-  const memoData = { 
-    title: t, 
-    content: c, 
+
+  const memoData = {
+    title: trimmedTitle,
+    content: trimmedContent,
     folderId: folderId.value,
     tagIds: selectedTagIds.value,
     reminderTime: reminderTime.value,
     reminderTriggered: reminderTriggered.value,
     isTask: isTask.value,
-    targetDays: Number(targetDays.value),
+    targetDays: safeTargetDays.value,
     checkInHistory: checkInHistory.value,
-    isLocked: isLocked.value
+    isLocked: isLocked.value,
   }
 
   if (currentId.value) {
@@ -109,85 +152,230 @@ const saveMemo = () => {
   }
 }
 
-const handleCheckIn = () => {
-  if (!currentId.value) {
-    saveMemo()
+const showFeedback = (message: string, tone: 'success' | 'info') => {
+  checkInFeedback.value = message
+  checkInFeedbackTone.value = tone
+
+  if (feedbackTimer) {
+    window.clearTimeout(feedbackTimer)
   }
-  if (currentId.value) {
-    memoStore.checkIn(currentId.value)
-    const m = memoStore.getMemoById(currentId.value)
-    if (m) {
-      checkInHistory.value = [...m.checkInHistory]
-    }
+
+  feedbackTimer = window.setTimeout(() => {
+    checkInFeedback.value = ''
+    feedbackTimer = null
+  }, 1800)
+}
+
+const handleCheckIn = () => {
+  if (!currentId.value) saveMemo()
+  if (!currentId.value) return
+
+  const result = memoStore.checkIn(currentId.value)
+  const latestMemo = memoStore.getMemoById(currentId.value)
+  if (latestMemo) {
+    checkInHistory.value = [...latestMemo.checkInHistory]
+  }
+
+  if (result === 'added') {
+    showFeedback('今天打卡成功，继续保持。', 'success')
+    return
+  }
+
+  if (result === 'already') {
+    showFeedback('今天已经打过卡了。', 'info')
   }
 }
 
 const toggleLock = () => {
   if (!securityStore.isEnabled) {
-    const pin = prompt('开启隐私锁前，请先设置 4 位解锁 PIN 码：')
+    const pin = prompt('开启隐私锁前，请先设置 4 位数字 PIN：')
     if (pin && /^\d{4}$/.test(pin)) {
       securityStore.setPasscode(pin)
       isLocked.value = true
-      alert('PIN 码设置成功，此条备忘录已加锁。')
+      alert('PIN 设置成功，这条备忘录已上锁。')
     } else if (pin) {
-      alert('格式错误！请输入 4 位纯数字。')
+      alert('PIN 格式不正确，请输入 4 位数字。')
     }
-  } else {
-    isLocked.value = !isLocked.value
+    return
   }
+
+  isLocked.value = !isLocked.value
 }
-
-watch(reminderInput, (newVal) => {
-  const newTime = newVal ? new Date(newVal).getTime() : null
-  if (newTime !== reminderTime.value) {
-     reminderTime.value = newTime
-     reminderTriggered.value = false 
-  }
-})
-
-watchDebounced(
-  [title, content, selectedTagIds, reminderTime, isTask, targetDays, reminderTriggered, isLocked],
-  () => { saveMemo() },
-  { debounce: 1500, maxWait: 5000, deep: true }
-)
-
-const handleDelete = () => {
-  if (currentId.value) memoStore.deleteMemo(currentId.value)
-  emit('back')
-}
-
-onBeforeUnmount(() => { saveMemo() })
 
 const goBack = () => {
   saveMemo()
   emit('back')
 }
 
+const handleDelete = () => {
+  if (currentId.value) {
+    memoStore.deleteMemo(currentId.value)
+  }
+  emit('back')
+}
+
 const addNewTag = () => {
   const name = newTagName.value.trim()
-  if (name) {
-    const tag = tagStore.addTag(name)
-    if (!selectedTagIds.value.includes(tag.id)) selectedTagIds.value.push(tag.id)
-    newTagName.value = ''
+  if (!name) return
+
+  const tag = tagStore.addTag(name)
+  if (tag && !selectedTagIds.value.includes(tag.id)) {
+    selectedTagIds.value.push(tag.id)
   }
+  newTagName.value = ''
 }
 
 const toggleTag = (id: string) => {
-  const idx = selectedTagIds.value.indexOf(id)
-  if (idx > -1) selectedTagIds.value.splice(idx, 1)
-  else selectedTagIds.value.push(id)
+  const index = selectedTagIds.value.indexOf(id)
+  if (index > -1) {
+    selectedTagIds.value.splice(index, 1)
+  } else {
+    selectedTagIds.value.push(id)
+  }
 }
 
-const getTagName = (id: string) => tagStore.tags.find(t => t.id === id)?.name || ''
+const getTagName = (id: string) => tagStore.tags.find((tag) => tag.id === id)?.name || ''
 
-// 统计计算
-const totalCheckInDays = computed(() => new Set(checkInHistory.value).size)
-const startDate = computed(() => {
-  if (checkInHistory.value.length === 0) return '尚未打卡'
-  const sorted = [...checkInHistory.value].sort()
-  return sorted[0]
+watch(reminderInput, (newValue) => {
+  const nextTime = newValue ? new Date(newValue).getTime() : null
+  if (nextTime !== reminderTime.value) {
+    reminderTime.value = nextTime
+    reminderTriggered.value = false
+  }
 })
-const remainingDays = computed(() => Math.max(0, targetDays.value - totalCheckInDays.value))
+
+watch(targetDaysInput, (value) => {
+  targetDays.value = sanitizeTargetDays(value)
+})
+
+watch(
+  () => folderStore.folders.map((folder) => folder.id),
+  (folderIds) => {
+    if (folderId.value && !folderIds.includes(folderId.value)) {
+      folderId.value = null
+    }
+  }
+)
+
+watchDebounced(
+  [title, content, folderId, selectedTagIds, reminderTime, isTask, targetDays, reminderTriggered, isLocked],
+  saveMemo,
+  { debounce: 1200, maxWait: 4000, deep: true }
+)
+
+onBeforeUnmount(() => {
+  if (feedbackTimer) {
+    window.clearTimeout(feedbackTimer)
+  }
+  saveMemo()
+})
+
+const getEditorContentStyle = (dark: boolean) => `
+  body {
+    font-family: "Georgia", "PingFang SC", "Microsoft YaHei", serif;
+    font-size: 17px;
+    line-height: 1.9;
+    letter-spacing: 0.01em;
+    color: ${dark ? '#e5e7eb' : '#3d3121'};
+    background-color: ${dark ? '#111827' : '#fffdf7'};
+    padding: 16px 18px 40px;
+  }
+  p { margin: 0 0 1em; }
+  strong, b {
+    font-weight: 900;
+    color: ${dark ? '#fff8dc' : '#2c1f11'};
+  }
+  h1, h2, h3 {
+    line-height: 1.35;
+    color: ${dark ? '#fff8dc' : '#2c1f11'};
+    margin: 0 0 0.7em;
+  }
+  h1 {
+    font-size: 2rem;
+    font-weight: 700;
+  }
+  h2 {
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  h3 {
+    font-size: 1.28rem;
+    font-weight: 700;
+  }
+  .inline-heading-1,
+  .inline-heading-2,
+  .inline-heading-3 {
+    color: ${dark ? '#fff8dc' : '#2c1f11'};
+    font-weight: 700;
+  }
+  .inline-heading-1 {
+    font-size: 1.75em;
+  }
+  .inline-heading-2 {
+    font-size: 1.45em;
+  }
+  .inline-heading-3 {
+    font-size: 1.2em;
+  }
+  blockquote {
+    margin: 1em 0;
+    padding-left: 1em;
+    border-left: 3px solid ${dark ? '#f59e0b' : '#d97706'};
+    color: ${dark ? '#fcd34d' : '#a16207'};
+  }
+`
+
+const registerBlockButtons = (editor: any) => {
+  const headingFormats = ['inlineHeadingOne', 'inlineHeadingTwo', 'inlineHeadingThree']
+
+  const clearInlineHeadings = () => {
+    headingFormats.forEach((formatName) => {
+      editor.formatter.remove(formatName)
+    })
+  }
+
+  editor.ui.registry.addToggleButton('paragraphBlock', {
+    text: '正文',
+    onAction: () => {
+      clearInlineHeadings()
+    },
+    onSetup: (api: any) => {
+      const handler = () => {
+        const hasHeading = headingFormats.some((formatName) => editor.formatter.match(formatName))
+        api.setActive(!hasHeading)
+      }
+
+      editor.on('NodeChange', handler)
+      return () => editor.off('NodeChange', handler)
+    },
+  })
+
+  const createToggle = (name: string, label: string, formatName: string) => {
+    editor.ui.registry.addToggleButton(name, {
+      text: label,
+      onAction: () => {
+        const isActive = editor.formatter.match(formatName)
+
+        clearInlineHeadings()
+        if (!isActive) {
+          editor.formatter.apply(formatName)
+        }
+      },
+      onSetup: (api: any) => {
+        const handler = () => {
+          api.setActive(editor.formatter.match(formatName))
+        }
+
+        editor.on('NodeChange', handler)
+        return () => editor.off('NodeChange', handler)
+      },
+    })
+  }
+
+  createToggle('headingOne', '标题1', 'inlineHeadingOne')
+  createToggle('headingTwo', '标题2', 'inlineHeadingTwo')
+  createToggle('headingThree', '标题3', 'inlineHeadingThree')
+}
 
 const initOptions = ref({
   height: '100%',
@@ -196,203 +384,272 @@ const initOptions = ref({
   suffix: '.min',
   license_key: 'gpl',
   plugins: ['advlist', 'autolink', 'lists', 'link', 'charmap', 'preview', 'searchreplace', 'visualblocks', 'code', 'fullscreen', 'insertdatetime', 'media', 'table', 'help', 'wordcount'],
-  toolbar: 'undo redo | blocks | bold italic forecolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | removeformat | help',
-  content_style: `body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto; font-size: 16px; line-height: 1.6; color: ${isDark.value ? '#e2e8f0' : '#334155'}; background-color: ${isDark.value ? '#0f172a' : '#ffffff'}; }`,
+  toolbar: 'undo redo | paragraphBlock headingOne headingTwo headingThree | bold italic underline forecolor backcolor | removeformat | bullist numlist',
+  toolbar_mode: 'wrap',
+  toolbar_sticky: true,
+  toolbar_sticky_offset: 60,
+  quickbars_selection_toolbar: false,
+  quickbars_insert_toolbar: false,
+  forced_root_block: 'p',
+  formats: {
+    inlineHeadingOne: { inline: 'span', classes: 'inline-heading-1' },
+    inlineHeadingTwo: { inline: 'span', classes: 'inline-heading-2' },
+    inlineHeadingThree: { inline: 'span', classes: 'inline-heading-3' },
+  },
+  setup: registerBlockButtons,
+  content_style: getEditorContentStyle(isDark.value),
   language: 'zh_CN',
-  placeholder: '在这里记录您的想法或目标细节...',
+  placeholder: '在这里写下你的想法、计划或今天最想记住的事情...',
   skin: isDark.value ? 'oxide-dark' : 'oxide',
   content_css: isDark.value ? 'dark' : 'default',
   branding: false,
   promotion: false,
-  mobile: { toolbar_mode: 'sliding', toolbar: 'undo redo | bold italic | bullist numlist | styles' }
+  statusbar: false,
+  mobile: {
+    toolbar_mode: 'wrap',
+    toolbar: 'undo redo | paragraphBlock headingOne headingTwo headingThree | bold italic underline forecolor backcolor | removeformat | bullist numlist',
+  },
 })
 
-watch(isDark, (val) => {
-  initOptions.value.content_style = `body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto; font-size: 16px; line-height: 1.6; color: ${val ? '#e2e8f0' : '#334155'}; background-color: ${val ? '#0f172a' : '#ffffff'}; }`
-  initOptions.value.skin = val ? 'oxide-dark' : 'oxide'
-  initOptions.value.content_css = val ? 'dark' : 'default'
+watch(isDark, (value) => {
+  initOptions.value.content_style = getEditorContentStyle(value)
+  initOptions.value.skin = value ? 'oxide-dark' : 'oxide'
+  initOptions.value.content_css = value ? 'dark' : 'default'
 })
 </script>
 
 <template>
-  <div class="flex flex-col h-full bg-white dark:bg-slate-900 z-20 overflow-hidden transition-colors duration-300">
-    <!-- Header -->
-    <header class="px-3 py-2 flex items-center justify-between shrink-0 bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700">
-      <div class="flex items-center">
-        <button @click="goBack" class="p-2 text-blue-600 dark:text-blue-400 font-bold hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl transition-all">
-          <ChevronLeftIcon class="w-6 h-6 stroke-2" />
-        </button>
-      </div>
+  <div class="memo-editor-shell">
+    <header class="memo-editor-header">
+      <button @click="goBack" class="header-icon-button" aria-label="返回">
+        <ChevronLeftIcon class="w-6 h-6 stroke-2" />
+      </button>
 
-      <div class="flex items-center space-x-1">
-        <!-- 任务模式开关 -->
-        <button 
+      <div class="header-actions">
+        <button
           @click="isTask = !isTask"
-          :class="[
-            'p-2 rounded-xl transition-all',
-            isTask ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700'
-          ]"
+          :class="['header-icon-button', isTask ? 'header-icon-button--active header-icon-button--warm' : '']"
+          title="打卡模式"
         >
-          <FlagIcon class="w-6 h-6" />
+          <FlagIcon class="w-5 h-5" />
         </button>
-        <button 
+        <button
           @click="showReminderPicker = !showReminderPicker"
-          :class="['p-2 rounded-xl transition-all', reminderTime ? 'bg-amber-100 text-amber-600' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700']"
+          :class="['header-icon-button', reminderTime ? 'header-icon-button--active' : '']"
+          title="提醒"
         >
-          <BellIconSolid v-if="reminderTime" class="w-6 h-6" />
-          <BellIcon v-else class="w-6 h-6" />
+          <BellIconSolid v-if="reminderTime" class="w-5 h-5" />
+          <BellIcon v-else class="w-5 h-5" />
         </button>
-        <button 
+        <button
           @click="showTagSelector = !showTagSelector"
-          :class="['p-2 rounded-xl transition-all', showTagSelector ? 'bg-blue-100 text-blue-600' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700']"
+          :class="['header-icon-button', showTagSelector ? 'header-icon-button--active' : '']"
+          title="标签"
         >
-          <TagIcon class="w-6 h-6" />
+          <TagIcon class="w-5 h-5" />
         </button>
-        <button 
+        <button
           @click="toggleLock"
-          :class="[
-            'p-2 rounded-xl transition-all',
-            isLocked ? 'bg-amber-100 text-amber-600 shadow-md' : 'text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700'
-          ]"
+          :class="['header-icon-button', isLocked ? 'header-icon-button--active header-icon-button--amber' : '']"
+          title="隐私锁"
         >
-          <LockClosedIconSolid v-if="isLocked" class="w-6 h-6" />
-          <LockOpenIconOutline v-else class="w-6 h-6" />
+          <LockClosedIconSolid v-if="isLocked" class="w-5 h-5" />
+          <LockOpenIconOutline v-else class="w-5 h-5" />
         </button>
-        <button v-if="currentId" @click="handleDelete" class="text-red-500 p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl transition-all">
-          <TrashIcon class="w-6 h-6" />
+        <button
+          v-if="currentId"
+          @click="handleDelete"
+          class="header-icon-button header-icon-button--danger"
+          title="删除"
+        >
+          <TrashIcon class="w-5 h-5" />
         </button>
       </div>
     </header>
 
-    <!-- 提醒选择器 (Collapse) -->
     <Transition name="slide-down">
-      <div v-if="showReminderPicker" class="px-6 py-4 bg-amber-50 dark:bg-amber-900/10 border-b border-amber-100 dark:border-amber-900/20 flex flex-col space-y-2">
-        <label class="text-[10px] font-black text-amber-600 uppercase tracking-widest leading-none">设定到期提醒</label>
-        <div class="flex items-center space-x-2">
-           <input type="datetime-local" v-model="reminderInput" class="flex-1 bg-white dark:bg-slate-800 border border-amber-200 dark:border-amber-900/50 rounded-xl px-3 py-2 text-sm outline-none dark:text-white"/>
-           <button v-if="reminderTime" @click="reminderInput = ''" class="text-amber-600 p-2">重置</button>
+      <div v-if="showReminderPicker" class="floating-panel reminder-panel">
+        <label class="floating-panel__label">提醒时间</label>
+        <div class="floating-row">
+          <input
+            type="datetime-local"
+            v-model="reminderInput"
+            class="panel-input"
+          />
+          <button v-if="reminderTime" @click="reminderInput = ''" class="panel-reset-button">清空</button>
         </div>
       </div>
     </Transition>
 
-    <main class="flex-1 overflow-y-auto overflow-x-hidden hide-scrollbar flex flex-col">
-      <!-- 任务激励展示区 (如果是任务模式) -->
-      <section v-if="isTask" class="px-5 py-6 shrink-0">
-        <div class="bg-gradient-to-br from-indigo-700 to-indigo-500 rounded-[2.5rem] p-6 text-white shadow-xl shadow-indigo-500/20 mb-6 relative overflow-hidden">
-          <div class="relative z-10">
-            <div class="flex items-center justify-between mb-6">
-               <div class="flex flex-col">
-                 <span class="text-[10px] uppercase font-black opacity-60 tracking-[0.2em] mb-1">正在坚持打卡</span>
-                 <h2 class="text-3xl font-black italic truncate max-w-[200px]">{{ title || '待定目标' }}</h2>
-               </div>
-               <div class="w-14 h-14 bg-white/20 rounded-full flex items-center justify-center backdrop-blur-md">
-                  <CheckCircleIcon class="w-8 h-8 text-white animate-pulse" />
-               </div>
+    <main class="editor-scroll hide-scrollbar">
+      <section v-if="isTask" class="task-hero-wrap">
+        <div class="task-hero-card">
+          <div class="task-hero-card__shine"></div>
+          <div class="task-hero-card__top">
+            <div>
+              <div class="task-hero-card__eyebrow">当前打卡目标</div>
+              <h2 class="task-hero-card__title">{{ title || '给今天一个小目标' }}</h2>
             </div>
-
-            <!-- 数据行 -->
-            <div class="grid grid-cols-2 gap-4 mb-6">
-              <div class="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10">
-                <div class="text-xs font-bold opacity-60 uppercase tracking-wider flex items-center mb-1">
-                  <CalendarIcon class="w-3 h-3 mr-1" /> 始于
-                </div>
-                <div class="text-lg font-black">{{ startDate }}</div>
-              </div>
-              <div class="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10">
-                <div class="text-xs font-bold opacity-60 uppercase tracking-wider flex items-center mb-1">
-                  <ClockIcon class="w-3 h-3 mr-1" /> 已坚持
-                </div>
-                <div class="text-lg font-black">{{ totalCheckInDays }} <span class="text-xs font-bold opacity-60">天</span></div>
-              </div>
-            </div>
-
-            <div class="flex items-end justify-between mb-6 px-1">
-              <div>
-                <div class="text-xs font-bold opacity-60 uppercase tracking-widest mb-1">目标还剩：{{ remainingDays }} 天</div>
-                <div class="text-[10px] opacity-40 uppercase font-black tracking-[0.2em] italic">Keep Grinding!</div>
-              </div>
-              <button 
-                @click="handleCheckIn" 
-                class="px-8 py-3 bg-white text-indigo-700 font-black rounded-2xl active:scale-90 transition-transform scale-110 shadow-lg"
-              >
-                打卡 +1
-              </button>
-            </div>
-
-            <!-- 进度条 -->
-            <div class="w-full h-2 bg-white/10 rounded-full overflow-hidden">
-               <div class="h-full bg-white transition-all duration-1000" :style="{ width: Math.min((totalCheckInDays/targetDays)*100, 100) + '%' }"></div>
+            <div class="task-hero-card__badge">
+              <CheckCircleIcon class="w-8 h-8" />
             </div>
           </div>
-          <!-- 光影装饰 -->
-          <div class="absolute -right-10 -bottom-10 w-40 h-40 bg-white/10 blur-3xl rounded-full"></div>
+
+          <div class="task-stats-grid">
+            <div class="task-stat-box">
+              <div class="task-stat-box__label">
+                <CalendarIcon class="w-3.5 h-3.5" />
+                开始于
+              </div>
+              <div class="task-stat-box__value">{{ startDate }}</div>
+            </div>
+            <div class="task-stat-box">
+              <div class="task-stat-box__label">
+                <ClockIcon class="w-3.5 h-3.5" />
+                已坚持
+              </div>
+              <div class="task-stat-box__value">{{ totalCheckInDays }} 天</div>
+            </div>
+          </div>
+
+          <div class="task-action-row">
+            <div>
+              <div class="task-remaining">距离目标还剩 {{ remainingDays }} 天</div>
+              <div class="task-encourage">
+                {{ hasCheckedInToday ? '今天已经完成打卡了。' : '每天前进一点点，也是在积累。' }}
+              </div>
+            </div>
+
+            <button
+              @click="handleCheckIn"
+              :class="['task-checkin-button', hasCheckedInToday ? 'task-checkin-button--done' : '']"
+            >
+              <span class="task-checkin-button__main">{{ hasCheckedInToday ? '今日已打卡' : '立即打卡' }}</span>
+              <span class="task-checkin-button__sub">{{ hasCheckedInToday ? '明天继续' : '+1 进度' }}</span>
+            </button>
+          </div>
+
+          <Transition name="fade-up">
+            <div
+              v-if="checkInFeedback"
+              :class="['checkin-feedback', checkInFeedbackTone === 'success' ? 'checkin-feedback--success' : 'checkin-feedback--info']"
+            >
+              {{ checkInFeedback }}
+            </div>
+          </Transition>
+
+          <div class="task-progress-track">
+            <div class="task-progress-fill" :style="{ width: `${progressPercent}%` }"></div>
+          </div>
         </div>
 
-        <!-- 任务设置 -->
-        <div class="flex items-center justify-between px-4 mb-6">
-           <div class="text-xs font-bold text-slate-400 uppercase tracking-widest leading-none">目标设定</div>
-           <select v-model="targetDays" class="bg-slate-100 dark:bg-slate-800 text-xs font-bold p-1 rounded-lg text-indigo-600 outline-none border-none">
-              <option :value="7">7 天 (习惯养成)</option>
-              <option :value="21">21 天 (塑造期)</option>
-              <option :value="30">30 天 (巩固期)</option>
-              <option :value="100">100 天 (蜕变期)</option>
-           </select>
+        <div class="target-settings-card">
+          <div class="target-settings-card__header">
+            <div class="target-settings-card__title">目标设定</div>
+            <div class="target-settings-card__hint">支持自定义天数</div>
+          </div>
+
+          <div class="target-settings-row">
+            <input
+              v-model="targetDaysInput"
+              type="number"
+              min="1"
+              max="999"
+              class="target-days-input"
+            />
+            <span class="target-days-unit">天</span>
+          </div>
         </div>
 
-        <!-- 可视化日历 -->
-        <div class="mb-8">
-           <CheckInCalendar :history="checkInHistory" />
+        <div class="calendar-wrap">
+          <CheckInCalendar :history="checkInHistory" />
         </div>
-        
-        <!-- 管理模式切换按钮 -->
-        <div class="flex justify-center pb-4">
-           <button @click="showCalendar = !showCalendar" class="text-[10px] font-black uppercase text-slate-300 tracking-[0.2em] hover:text-indigo-500 transition-colors">
-              {{ showCalendar ? '收起详情编辑' : '编辑目标详情' }}
-           </button>
+
+        <div class="details-toggle-row">
+          <button @click="showDetailsEditor = !showDetailsEditor" class="toggle-editor-button">
+            {{ showDetailsEditor ? '收起正文编辑' : '展开正文编辑' }}
+          </button>
         </div>
       </section>
 
-      <!-- 编辑区及富文本 -->
-      <div v-if="!isTask || showCalendar" class="flex-1 flex flex-col min-h-0">
-        <div class="px-6 py-4 space-y-4 shrink-0">
-          <input 
-            type="text" 
+      <section v-if="!isTask || showDetailsEditor" class="editor-content-wrap">
+        <div class="memo-title-panel">
+          <input
+            type="text"
             v-model="title"
             placeholder="输入标题"
-            class="text-2xl font-black text-slate-800 dark:text-white placeholder-slate-200 dark:placeholder-slate-800 outline-none w-full bg-transparent border-none"
+            class="memo-title-input"
           />
-          
-          <!-- 已选标签预览 -->
-          <div v-if="selectedTagIds.length > 0" class="flex flex-wrap gap-1.5 pt-1">
-            <div v-for="id in selectedTagIds" :key="id" class="bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 px-2.5 py-1 rounded-xl text-[10px] font-bold uppercase tracking-wider flex items-center">
+
+          <div class="meta-grid">
+            <div class="meta-field">
+              <span class="meta-field__label">文件夹归类</span>
+
+              <template v-if="hasFolders">
+                <select v-model="folderSelectValue" class="memo-folder-select">
+                  <option value="">未分类</option>
+                  <option v-for="folder in folderStore.folders" :key="folder.id" :value="folder.id">
+                    {{ folder.name }}
+                  </option>
+                </select>
+                <div class="meta-field__hint">可选，用来把这条备忘录归到你自己建的文件夹里。</div>
+              </template>
+
+              <div v-else class="folder-empty-card">
+                <button @click="router.push('/settings')" class="folder-empty-card__button">
+                  新建文件夹
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="selectedTagIds.length > 0" class="selected-tag-wrap">
+            <div
+              v-for="id in selectedTagIds"
+              :key="id"
+              class="selected-tag-chip"
+            >
               {{ getTagName(id) }}
-              <button @click="toggleTag(id)" class="ml-1 opacity-50 hover:opacity-100"><XMarkIcon class="w-3 h-3" /></button>
+              <button @click="toggleTag(id)" class="selected-tag-chip__remove">
+                <XMarkIcon class="w-3 h-3" />
+              </button>
             </div>
           </div>
         </div>
 
-        <!-- 富文本核心 -->
-        <div class="flex-1 border-t border-slate-50 dark:border-slate-800 bg-white dark:bg-slate-900">
-          <Editor 
+        <div class="editor-panel">
+          <Editor
             :key="editorKey"
-            v-model="content" 
-            tinymce-script-src="/tinymce/tinymce.min.js" 
-            license-key="gpl" 
-            :init="initOptions" 
+            v-model="content"
+            tinymce-script-src="/tinymce/tinymce.min.js"
+            license-key="gpl"
+            :init="initOptions"
           />
         </div>
-      </div>
+      </section>
     </main>
 
-    <!-- 标签选择器 (Collapse) -->
     <Transition name="slide-down">
-      <div v-if="showTagSelector" class="absolute top-[52px] left-0 right-0 z-[60] px-6 py-4 bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 shadow-xl rounded-b-[2rem]">
-        <div class="flex items-center space-x-2 mb-4">
-          <input v-model="newTagName" @keyup.enter="addNewTag" type="text" placeholder="新建标签..." class="flex-1 bg-slate-50 dark:bg-slate-700 border-none rounded-xl px-3 py-2 text-sm outline-none dark:text-white"/>
-          <button @click="addNewTag" class="bg-blue-600 text-white p-2 rounded-xl"><PlusIcon class="w-5 h-5" /></button>
+      <div v-if="showTagSelector" class="floating-panel tag-panel">
+        <div class="floating-row floating-row--top">
+          <input
+            v-model="newTagName"
+            @keyup.enter="addNewTag"
+            type="text"
+            placeholder="新建标签"
+            class="panel-input"
+          />
+          <button @click="addNewTag" class="panel-add-button">
+            <PlusIcon class="w-5 h-5" />
+          </button>
         </div>
-        <div class="flex flex-wrap gap-2 max-h-40 overflow-y-auto hide-scrollbar">
-          <button v-for="tag in tagStore.tags" :key="tag.id" @click="toggleTag(tag.id)" :class="['px-3 py-1.5 rounded-xl text-xs font-bold border transition-all', selectedTagIds.includes(tag.id) ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 dark:bg-slate-700 text-slate-500 border-transparent']">
+        <div class="tag-list-wrap">
+          <button
+            v-for="tag in tagStore.tags"
+            :key="tag.id"
+            @click="toggleTag(tag.id)"
+            :class="['tag-chip-button', selectedTagIds.includes(tag.id) ? 'tag-chip-button--active' : '']"
+          >
             {{ tag.name }}
           </button>
         </div>
@@ -402,13 +659,570 @@ watch(isDark, (val) => {
 </template>
 
 <style scoped>
-.hide-scrollbar::-webkit-scrollbar { display: none; }
-.hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.memo-editor-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(180deg, #fffdf7 0%, #fbf6e8 100%);
+  color: #3d3121;
+}
+
+.dark .memo-editor-shell {
+  background: #0f172a;
+  color: #e5e7eb;
+}
+
+.memo-editor-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 0.85rem;
+  background: rgba(255, 252, 244, 0.92);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(234, 179, 8, 0.08);
+}
+
+.dark .memo-editor-header {
+  background: rgba(15, 23, 42, 0.92);
+  border-bottom-color: rgba(148, 163, 184, 0.08);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.header-icon-button {
+  width: 2.6rem;
+  height: 2.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.95rem;
+  color: #8a6b33;
+  background: rgba(255, 248, 228, 0.7);
+  transition: all 0.25s ease;
+}
+
+.header-icon-button:hover {
+  transform: translateY(-1px);
+  background: rgba(254, 243, 199, 0.9);
+}
+
+.header-icon-button--active {
+  color: #fffef8;
+  background: linear-gradient(135deg, #d97706, #f59e0b);
+  box-shadow: 0 10px 20px rgba(217, 119, 6, 0.22);
+}
+
+.header-icon-button--warm {
+  background: linear-gradient(135deg, #eab308, #f59e0b);
+}
+
+.header-icon-button--amber {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.header-icon-button--danger {
+  color: #ef4444;
+}
+
+.floating-panel {
+  margin: 0 1rem 0.8rem;
+  padding: 1rem;
+  border-radius: 1.5rem;
+  background: rgba(255, 250, 235, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.15);
+  box-shadow: 0 16px 30px rgba(186, 146, 70, 0.12);
+}
+
+.dark .floating-panel {
+  background: rgba(15, 23, 42, 0.95);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.floating-panel__label {
+  display: inline-block;
+  margin-bottom: 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #b45309;
+}
+
+.floating-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.floating-row--top {
+  margin-bottom: 0.9rem;
+}
+
+.panel-input {
+  flex: 1;
+  border: 1px solid rgba(217, 119, 6, 0.16);
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 1rem;
+  padding: 0.75rem 0.9rem;
+  color: inherit;
+}
+
+.dark .panel-input {
+  background: rgba(15, 23, 42, 0.8);
+  border-color: rgba(148, 163, 184, 0.12);
+}
+
+.panel-reset-button,
+.panel-add-button {
+  border-radius: 1rem;
+  padding: 0.75rem 0.85rem;
+  font-weight: 800;
+  color: #fffef8;
+  background: linear-gradient(135deg, #d97706, #f59e0b);
+}
+
+.editor-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.task-hero-wrap {
+  padding: 1rem 1rem 0.55rem;
+}
+
+.task-hero-card {
+  position: relative;
+  overflow: hidden;
+  padding: 1.35rem;
+  border-radius: 2.2rem;
+  background: linear-gradient(145deg, #f8d56a, #f4bc4f 58%, #e8aa38);
+  color: #fffdf5;
+  box-shadow: 0 26px 52px rgba(217, 119, 6, 0.24);
+}
+
+.task-hero-card__shine {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(120deg, rgba(255, 255, 255, 0.2), transparent 38%),
+    radial-gradient(circle at 85% 14%, rgba(255, 255, 255, 0.2), transparent 28%);
+}
+
+.task-hero-card__top,
+.task-stats-grid,
+.task-action-row,
+.checkin-feedback,
+.task-progress-track {
+  position: relative;
+  z-index: 1;
+}
+
+.task-hero-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.1rem;
+}
+
+.task-hero-card__eyebrow {
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  opacity: 0.84;
+}
+
+.task-hero-card__title {
+  margin: 0.45rem 0 0;
+  font-size: 2.2rem;
+  line-height: 1.02;
+  font-weight: 900;
+  letter-spacing: -0.05em;
+  text-shadow: 0 2px 10px rgba(120, 53, 15, 0.12);
+}
+
+.task-hero-card__badge {
+  width: 4rem;
+  height: 4rem;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.task-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1.1rem;
+}
+
+.task-stat-box {
+  padding: 1rem;
+  border-radius: 1.4rem;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.task-stat-box__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 800;
+  opacity: 0.86;
+}
+
+.task-stat-box__value {
+  margin-top: 0.45rem;
+  font-size: 1.35rem;
+  font-weight: 900;
+}
+
+.task-action-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+}
+
+.task-remaining {
+  font-size: 0.95rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.task-encourage {
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  opacity: 0.88;
+}
+
+.task-checkin-button {
+  min-width: 8.4rem;
+  padding: 1rem 1rem 0.95rem;
+  border-radius: 1.55rem;
+  background: rgba(255, 255, 255, 0.96);
+  color: #b45309;
+  box-shadow: 0 16px 28px rgba(120, 53, 15, 0.12);
+}
+
+.task-checkin-button--done {
+  color: #7c5a19;
+  background: rgba(255, 248, 220, 0.96);
+}
+
+.task-checkin-button__main {
+  display: block;
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.task-checkin-button__sub {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  opacity: 0.75;
+}
+
+.checkin-feedback {
+  margin-bottom: 0.85rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 1rem;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.checkin-feedback--success {
+  color: #fffdf7;
+  background: rgba(122, 75, 6, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.checkin-feedback--info {
+  color: #fff7de;
+  background: rgba(92, 64, 18, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.task-progress-track {
+  height: 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.task-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #fff7cc, #fffef8);
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+  transition: width 0.35s ease;
+}
+
+.target-settings-card,
+.editor-content-wrap {
+  margin-top: 1rem;
+  border-radius: 1.6rem;
+  background: rgba(255, 250, 235, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.12);
+}
+
+.target-settings-card {
+  padding: 1rem 1.1rem;
+}
+
+.target-settings-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.target-settings-card__title {
+  font-size: 0.9rem;
+  font-weight: 900;
+  color: #8a6b33;
+}
+
+.target-settings-card__hint {
+  font-size: 0.8rem;
+  color: #b45309;
+  font-weight: 700;
+}
+
+.target-settings-row {
+  margin-top: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.target-days-input {
+  width: 6rem;
+  border: 1px solid rgba(217, 119, 6, 0.16);
+  background: #fffef8;
+  border-radius: 1rem;
+  padding: 0.72rem 0.85rem;
+  font-size: 1.2rem;
+  font-weight: 900;
+  color: #92400e;
+}
+
+.target-days-unit {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #92400e;
+}
+
+.calendar-wrap {
+  margin-top: 1rem;
+}
+
+.details-toggle-row {
+  display: flex;
+  justify-content: center;
+  padding: 0.95rem 0 0.2rem;
+}
+
+.toggle-editor-button {
+  font-size: 0.76rem;
+  font-weight: 900;
+  color: #b45309;
+}
+
+.editor-content-wrap {
+  margin: 0 1rem 1rem;
+  overflow: hidden;
+}
+
+.memo-title-panel {
+  padding: 1rem 1.1rem 0.8rem;
+}
+
+.memo-title-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: #3d3121;
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: -0.05em;
+}
+
+.memo-title-input::placeholder {
+  color: #d6c3a0;
+}
+
+.meta-grid {
+  margin-top: 0.9rem;
+}
+
+.meta-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.meta-field__label {
+  font-size: 0.76rem;
+  font-weight: 900;
+  color: #a16207;
+}
+
+.meta-field__hint {
+  font-size: 0.76rem;
+  line-height: 1.6;
+  color: #b18b54;
+}
+
+.memo-folder-select {
+  width: 100%;
+  border: 1px solid rgba(217, 119, 6, 0.12);
+  background: rgba(255, 255, 255, 0.84);
+  border-radius: 1rem;
+  padding: 0.82rem 0.9rem;
+  color: #3d3121;
+}
+
+.folder-empty-card {
+  display: flex;
+  justify-content: flex-start;
+  padding: 0.25rem 0 0;
+  border-radius: 1rem;
+}
+
+.folder-empty-card__button {
+  flex-shrink: 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #fffdf7;
+  background: linear-gradient(135deg, #d9a03c, #c78723);
+}
+
+.selected-tag-wrap {
+  margin-top: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.selected-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(254, 243, 199, 0.78);
+  color: #a16207;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.selected-tag-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.editor-panel {
+  min-height: 28rem;
+  background: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid rgba(245, 158, 11, 0.08);
+}
+
+.tag-panel {
+  position: absolute;
+  top: 4rem;
+  left: 0;
+  right: 0;
+  z-index: 40;
+}
+
+.tag-list-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.tag-chip-button {
+  padding: 0.55rem 0.8rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: #8a6b33;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.tag-chip-button--active {
+  background: linear-gradient(135deg, #d97706, #f59e0b);
+  color: #fffef8;
+}
 
 .slide-down-enter-active,
-.slide-down-leave-active { transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-.slide-down-enter-from,
-.slide-down-leave-to { opacity: 0; transform: translateY(-20px); }
+.slide-down-leave-active,
+.fade-up-enter-active,
+.fade-up-leave-active {
+  transition: all 0.28s ease;
+}
 
-:deep(.tox-tinymce) { border: none !important; height: 100% !important; min-height: 400px; }
+.slide-down-enter-from,
+.slide-down-leave-to {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+
+.fade-up-enter-from,
+.fade-up-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+:deep(.tox-tinymce) {
+  border: none !important;
+  height: 100% !important;
+  min-height: 420px;
+}
+
+:deep(.tox .tox-toolbar),
+:deep(.tox .tox-toolbar__primary),
+:deep(.tox .tox-toolbar__overflow) {
+  background: #fff7e5 !important;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.12) !important;
+}
+
+:deep(.tox .tox-tbtn) {
+  color: #7c5a19 !important;
+}
+
+:deep(.tox .tox-tbtn--enabled),
+:deep(.tox .tox-tbtn--enabled:hover) {
+  background: rgba(245, 158, 11, 0.14) !important;
+}
 </style>
